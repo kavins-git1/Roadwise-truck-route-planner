@@ -88,6 +88,7 @@ function RouteOptions({ trip, activeId, onSelect }) {
       <div className="comparison-heading">
         <h2 id="route-options">Route options</h2><span>{trip.routes.length} of 3 routes</span>
       </div>
+      {trip.routes.length < 3 && <p className="route-warning" role="status">Fewer than three distinct truck routes were available. Results cover the options shown.</p>}
       {!trip.recommended && <p className="route-warning" role="status">No recommendation. Every option has a No Travel segment or incomplete forecast coverage.</p>}
       <div className="route-list">
         {trip.routes.map(route => {

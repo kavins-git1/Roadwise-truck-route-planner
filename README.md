@@ -26,7 +26,7 @@ Open [localhost:5173](http://localhost:5173). The initial Denver–Albuquerque e
 
 ## How the scoring works
 
-1. Valhalla requests a truck route plus two alternatives. The routing service may return fewer options. The request uses generic truck costing because the input is cargo weight. It does not supply a gross weight, axle weight, or vehicle dimensions.
+1. Django requests a truck route plus two alternatives from Valhalla. If fewer than three distinct paths return, up to three follow-up searches avoid small areas along the existing routes. The planner filters near-duplicates and limits added detours to 40% more distance and 60% more time than the primary route. The app reports when fewer than three options qualify. Cargo weight affects weather risk. Routing uses a generic truck profile without custom gross weight, axle weight, or dimensions.
 2. Roadwise includes both endpoints and samples every 10, 25, or 50 route miles. Between maneuver boundaries it distributes the provider's estimated maneuver duration by distance. Live ETAs apply these driving durations to the submitted departure time. They do not include rest stops, future traffic, or delay from weather.
 3. Open-Meteo wind speed at 10 m is linearly interpolated at each ETA. Rain includes showers. Rain and snowfall use the one-hour accumulation for the hour ending at or just after the ETA. Rain is converted from millimeters and snowfall depth from centimeters. Wind uses sustained speed.
 4. The highest condition after load adjustments controls the checkpoint. Shared rain and snow endpoints take the higher band. The explicitly stated greater-than cutoffs for No Travel remain strict. Load cutoffs are also strict.

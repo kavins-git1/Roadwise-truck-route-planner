@@ -48,6 +48,27 @@ class RouteTests(SimpleTestCase):
         self.assertIn('"costing":"truck"', get_json.call_args.args[1]["json"])
         self.assertIn('"alternates":2', get_json.call_args.args[1]["json"])
 
+    @patch("server.providers.get_json")
+    def test_detours_and_provider_failure(self, get_json):
+        def response(shape):
+            return {"trip": {
+                "summary": {"length": 20, "time": 450},
+                "legs": [{"shape": shape}],
+            }}
+
+        origin = {"lat": 0, "lon": 0}
+        destination = {"lat": .2, "lon": 0}
+        direct = response("??_ibE?_ibE?")
+        east = response("??_ibE_pR_ibE~oR")
+        west = response("??_ibE~oR_ibE_pR")
+        cache.clear()
+        get_json.side_effect = [direct, east, west]
+        self.assertEqual(len(truck_routes(origin, destination)), 3)
+        self.assertIn("exclude_polygons", get_json.call_args.args[1]["json"])
+        cache.clear()
+        get_json.side_effect = [direct, TimeoutError()]
+        self.assertEqual(len(truck_routes(origin, destination)), 1)
+
     @patch("server.trips.weather_series", return_value={})
     @patch("server.trips.truck_routes")
     @patch("server.trips.geocode")

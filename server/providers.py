@@ -1,14 +1,14 @@
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from math import cos, radians
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from django.core.cache import cache
 
-from .geometry import decode_polyline, make_route
+from .geometry import at_mile, decode_polyline, distance, make_route
 
 GEOCODER_URL = os.getenv("GEOCODER_URL", "https://geocoding-api.open-meteo.com/v1/search")
 ROUTING_URL = os.getenv("VALHALLA_URL", "https://valhalla1.openstreetmap.de/route")
@@ -77,6 +77,50 @@ def geocode(query):
     raise PlaceNotFound(f'Could not find “{query}”. Try a city and state or latitude, longitude.')
 
 
+def _avoid_corridor(route, fraction):
+    lat, lon = at_mile(route, route.miles[-1] * fraction)[0]
+    # Two square rings together must stay below the public server's 10 km limit.
+    radius = min(.36, route.miles[-1] * .025)
+    dy = radius / 69
+    dx = dy / max(.1, cos(radians(lat)))
+    return [[lon + x * dx, lat + y * dy] for x, y in (
+        (-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1),
+    )]
+
+
+def _collect_routes(query, api_params, routes, seen):
+    payload = get_json(ROUTING_URL, {"json": json.dumps(query, separators=(",", ":")), **api_params})
+    trips = [payload["trip"], *(alternate["trip"] for alternate in payload.get("alternates", ()))]
+    for trip in trips:
+        leg = trip["legs"][0]
+        if leg["shape"] in seen:
+            continue
+        seen.add(leg["shape"])
+        summary = trip["summary"]
+        candidate = make_route(
+            decode_polyline(leg["shape"]), summary["length"], summary["time"], leg.get("maneuvers", ()),
+        )
+        if routes and "exclude_polygons" in query:
+            if candidate.miles[-1] > min(3000, routes[0].miles[-1] * 1.4):
+                continue
+            if candidate.seconds[-1] > routes[0].seconds[-1] * 1.6:
+                continue
+        if any(_same_corridor(candidate, previous) for previous in routes):
+            continue
+        routes.append(candidate)
+        if len(routes) == 3:
+            return
+
+
+def _same_corridor(first, second):
+    # Ignore small differences in snapping or shape encoding along the same road.
+    tolerance = min(.5, first.miles[-1] * .005)
+    return all(
+        distance(at_mile(first, mile)[0], at_mile(second, mile)[0]) < tolerance
+        for mile in (first.miles[-1] * index / 100 for index in range(1, 100))
+    )
+
+
 def truck_routes(origin, destination):
     query = {
         "locations": [
@@ -94,28 +138,27 @@ def truck_routes(origin, destination):
     route_key = f'route:{origin["lat"]},{origin["lon"]}:{destination["lat"]},{destination["lon"]}'
     if (existing := cache.get(route_key)) is not None:
         return existing
+    routes = []
+    seen = set()
     try:
-        payload = get_json(ROUTING_URL, {"json": json.dumps(query, separators=(",", ":")), **api_params})
-        trips = [payload["trip"], *(alternate["trip"] for alternate in payload.get("alternates", ()))]
-        routes = []
-        seen = set()
-        for trip in trips:
-            leg = trip["legs"][0]
-            if leg["shape"] in seen:
-                continue
-            seen.add(leg["shape"])
-            summary = trip["summary"]
-            routes.append(make_route(
-                decode_polyline(leg["shape"]), summary["length"], summary["time"], leg.get("maneuvers", ()),
-            ))
-            if len(routes) == 3:
-                break
+        _collect_routes(query, api_params, routes, seen)
     except HTTPError as error:
         if error.code in (400, 404, 422):
             raise PlaceNotFound("The routing provider could not find a truck route between those locations.") from error
         raise ProviderError("Truck routing is temporarily unavailable. Please try again.") from error
     except (URLError, OSError, KeyError, TypeError, IndexError, ValueError, ZeroDivisionError) as error:
         raise ProviderError("Truck routing is temporarily unavailable. Please try again.") from error
+    for fraction in (.5, .32, .68):
+        if len(routes) >= 3:
+            break
+        exclusions = [_avoid_corridor(route, fraction) for route in routes]
+        try:
+            _collect_routes({**query, "exclude_polygons": exclusions}, api_params, routes, seen)
+        except HTTPError as error:
+            if error.code not in (400, 404, 422):
+                break
+        except (OSError, KeyError, TypeError, IndexError, ValueError, ZeroDivisionError):
+            break
     cache.set(route_key, routes, 600)
     return routes
 
