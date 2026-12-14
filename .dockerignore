@@ -1,0 +1,10 @@
+.git
+.python
+.python.zip
+.venv
+.verify
+.env
+frontend/node_modules
+frontend/dist
+staticfiles
+**/__pycache__

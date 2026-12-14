@@ -1,0 +1,11 @@
+.venv/
+.python/
+.python.zip
+.verify/
+node_modules/
+frontend/dist/
+staticfiles/
+__pycache__/
+*.pyc
+.env
+*.log
