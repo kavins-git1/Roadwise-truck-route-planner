@@ -67,6 +67,7 @@ def trips(request):
         result = plan_trip(
             origin.strip() if not demo else "", destination.strip() if not demo else "",
             departure, load, spacing, now, demo,
+            browser_weather=payload.get("browser_weather"),
         )
     except (PlaceNotFound, ValueError) as error:
         return JsonResponse({"error": str(error)}, status=422)

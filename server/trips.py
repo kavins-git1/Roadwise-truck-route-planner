@@ -15,7 +15,32 @@ def iso(moment):
     return moment.astimezone(UTC).isoformat(timespec="seconds")
 
 
-def plan_trip(origin, destination, departure, load, spacing, now, demo=False):
+def browser_series(records, locations):
+    # Browser readings are request-scoped. Never populate the shared provider cache.
+    if not isinstance(records, list) or len(records) > len(locations):
+        raise ValueError("Invalid forecast locations.")
+    result = {}
+    for record in records:
+        if not isinstance(record, list) or len(record) != 4:
+            raise ValueError("Invalid forecast record.")
+        lat, lon, start, rows = record
+        if (type(lat) not in (int, float) or type(lon) not in (int, float)
+                or (lat, lon) not in locations or type(start) is not int or start % 3600
+                or not isinstance(rows, list) or len(rows) > 384):
+            raise ValueError("Invalid forecast range.")
+        hourly = {}
+        for index, row in enumerate(rows):
+            if not isinstance(row, list) or len(row) != 4 or any(
+                value is not None and (type(value) not in (int, float) or not 0 <= value <= 10000)
+                for value in row
+            ):
+                raise ValueError("Invalid forecast measurement.")
+            hourly[start + index * 3600] = row
+        result[lat, lon] = hourly
+    return result
+
+
+def plan_trip(origin, destination, departure, load, spacing, now, demo=False, browser_weather=None):
     start = now.replace(minute=0, second=0, microsecond=0)
     if demo:
         origin, destination = ORIGIN, DESTINATION
@@ -37,9 +62,13 @@ def plan_trip(origin, destination, departure, load, spacing, now, demo=False):
     ]
     latest = departure + timedelta(seconds=max(route.seconds[-1] for _, route in named_routes))
     horizon = max(start + timedelta(hours=FORECAST_HOURS), latest) + timedelta(hours=1)
-    series = {} if demo else weather_series(
-        (point for _, _, points in measures for _, point, _ in points), start - timedelta(hours=1), horizon,
-    )
+    locations = {point_key(point) for _, _, points in measures for _, point, _ in points}
+    if demo:
+        series = {}
+    elif browser_weather is not None:
+        series = browser_series(browser_weather, locations)
+    else:
+        series = weather_series(locations, start - timedelta(hours=1), horizon)
 
     def weather(point, time):
         if demo:
@@ -80,6 +109,11 @@ def plan_trip(origin, destination, departure, load, spacing, now, demo=False):
 
     return {
         "mode": "demo" if demo else "live",
+        "forecast_retry": None if demo or browser_weather is not None or series else {
+            "locations": sorted(locations),
+            "start": (start - timedelta(hours=1)).date().isoformat(),
+            "end": horizon.date().isoformat(),
+        },
         "origin": origin, "destination": destination,
         "departure": iso(departure), "load": load, "spacing": spacing,
         "forecast_start": iso(start), "forecast_hours": FORECAST_HOURS,

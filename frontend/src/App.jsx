@@ -5,6 +5,7 @@ import {
   Route, ShieldCheck, Snowflake, Truck, Weight, Wind, X,
 } from 'lucide-react'
 import TripMap from './TripMap.jsx'
+import { recoverWeather } from './weather.js'
 import { duration, localInput, localTime, miles, riskColor, riskLabel, ROUTE_COLORS } from './format.js'
 
 const SAMPLE = { origin: 'Denver, CO', destination: 'Albuquerque, NM', load: '38000', spacing: 25 }
@@ -222,15 +223,27 @@ export default function App() {
     setLoading(true)
     setError('')
     try {
-      const response = await fetch('/api/trips/', {
+      const submit = browser_weather => fetch('/api/trips/', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
         body: JSON.stringify({
-          ...inputs, mode: demo ? 'demo' : 'live', load: Number(inputs.load),
+          ...inputs, browser_weather, mode: demo ? 'demo' : 'live', load: Number(inputs.load),
           departure: demo ? undefined : new Date(inputs.departure).toISOString(),
         }),
       })
-      const data = await response.json()
+      const response = await submit()
+      let data = await response.json()
       if (!response.ok) throw new Error(data.error || 'The trip could not be analyzed.')
+      if (data.forecast_retry) {
+        try {
+          const readings = await recoverWeather(data.forecast_retry, controller.signal)
+          const retry = await submit(readings)
+          if (retry.ok) data = await retry.json()
+        } catch {
+          // Keep the original routes available for inspection if both requests fail.
+        }
+        if (controller.signal.aborted) return
+        if (data.forecast_retry) setError('Live weather is unavailable. Retry Analyze trip in a few minutes.')
+      }
       if (pending.current !== controller) return
       setTrip(data)
       selectRoute(data.recommended ?? data.routes[0].id)
